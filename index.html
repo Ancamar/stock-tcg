@@ -228,7 +228,7 @@ function viewCard(id) {
           ${slab ? `<span>Grado</span><span>${esc(o.empresa)} ${esc(o.nota)}${o.cert ? ' · cert. ' + esc(o.cert) : ''}</span>` : ''}
           <span>Compra (unid.)</span><span>${money(o.compra)}</span>
           <span>PVP</span><span><b>${money(o.pvp)}</b> <button id="epvp" style="padding:2px 8px">editar</button></span>
-          ${slab ? `<span>Comparable</span><span>${money(o.comparable)}</span>` : `<span>Cardmarket</span><span>${money(o.cm)}</span>`}
+          ${slab ? `<span>Comparable</span><span>${money(o.comparable)}</span>` : `<span>Cardmarket</span><span>${money(o.cm)}</span><span>Cardmarket API</span><span title="${esc(o.cmapiNota || '')}">${o.cmapi === '' || o.cmapi == null ? '—' : money(o.cmapi)}${o.cmapiNota ? ' <small class="mute">' + esc(String(o.cmapiNota).replace(/^.*Actualizado /, 'act. ').replace(/ \(TCGGO\)\.?$/, '')) + '</small>' : ''}</span>`}
           <span>Compradas / vendidas</span><span>${o.comprada || 0} / ${o.vendidas || 0}</span>
           <span>Beneficio acum.</span><span class="${(o.beneficio || 0) >= 0 ? 'ok' : 'bad'}"><b>${money(o.beneficio === '' ? 0 : o.beneficio)}</b></span>
         </div>
