@@ -204,7 +204,7 @@ const CM_LANG = { EN: 1, FR: 2, DE: 3, ES: 4, IT: 5, CH: 6, JP: 7, KR: 10 };
 function cmUrl(o) {
   const q = (o.nombre + ' ' + String(o.numero || '').split('/')[0]).trim();
   const l = CM_LANG[String(o.idioma).toUpperCase()];
-  return 'https://www.cardmarket.com/es/Pokemon/Products/Singles?searchString=' + encodeURIComponent(q).replace(/%20/g, '+') + (l ? '&language=' + l : '') + '&minCondition=' + (CM_COND[String(o.estado || 'NM').toUpperCase()] || 2);
+  return 'https://www.cardmarket.com/en/Pokemon/Products/Singles?searchString=' + encodeURIComponent(q).replace(/%20/g, '+') + (l ? '&language=' + l : '') + '&minCondition=' + (CM_COND[String(o.estado || 'NM').toUpperCase()] || 2);
 }
 
 function viewCard(id) {
