@@ -25,6 +25,8 @@
   .row > * { flex:1 1 130px; }
   .item { background:var(--card); border:1px solid var(--bd); border-radius:10px; padding:10px 12px; margin:8px 0; display:flex; justify-content:space-between; gap:10px; cursor:pointer; }
   .item small, .mute { color:var(--mute); }
+  .item.sel { border-color:var(--ac); }
+  .pm { min-width:40px; padding:6px 10px; }
   .tag { font-size:12px; padding:2px 8px; border-radius:99px; border:1px solid var(--bd); white-space:nowrap; }
   .ok { color:var(--ok); } .bad { color:var(--bad); }
   .panel { background:var(--card); border:1px solid var(--bd); border-radius:12px; padding:14px; margin:10px 0; }
@@ -61,6 +63,7 @@
   <button class="nav" data-v="list">Stock</button>
   <button class="nav" data-v="sales">Ventas</button>
   <button class="nav" data-v="form">+ Añadir</button>
+  <button class="nav" data-v="pack">Pack</button>
   <button class="nav" data-v="sum">Resumen</button>
   <button class="nav" data-v="labels">Etiquetas</button>
 </header>
@@ -380,6 +383,102 @@ function viewSum() {
     ${block('Beneficio por mes', group(s => s.fecha ? s.fecha.slice(0, 7) : ''))}`;
 }
 
+/* ---------- PACK: suma de varias cartas y margen de descuento ---------- */
+let pack = {};                       // id -> unidades elegidas
+let deal = { mode: 'pct', v: 0 };    // descuento pedido: en % o como precio final
+function viewPack() {
+  setNav('pack');
+  $('#view').innerHTML = `
+    <div id="pksum" class="panel" style="position:sticky;z-index:1;margin-top:0"></div>
+    <div class="panel">
+      <b>Descuento</b>
+      <div class="row">
+        <label>Descuento (%)<input id="dpct" inputmode="decimal"></label>
+        <label>Precio final (€)<input id="dprice" inputmode="decimal"></label>
+      </div>
+      <div id="dres"></div>
+      <label style="margin-top:10px">Margen mínimo que quiero (% sobre el coste)<input id="dmin" inputmode="decimal" value="${esc(lsGet('packMargin') || '0')}"></label>
+      <div id="dmax"></div>
+    </div>
+    <div class="row">
+      <input id="pq" placeholder="Buscar nombre, set o ID…" style="flex:2 1 200px">
+      <button id="pclr">Vaciar pack</button>
+    </div>
+    <div id="prows"></div>`;
+  $('#pksum').style.top = (document.querySelector('header').offsetHeight + 4) + 'px';
+
+  const pct1 = v => (Math.round(v * 10) / 10).toString().replace('.', ',');
+  const chosen = () => data.items.filter(o => pack[o.id] > 0).map(o => ({ o, q: Math.min(pack[o.id], o.stock) })).filter(x => x.q > 0);
+  const recalc = () => {
+    let n = 0, pvp = 0, cost = 0, noPvp = 0, noCost = 0;
+    chosen().forEach(({ o, q }) => {
+      n += q; pvp += q * (Number(o.pvp) || 0); cost += q * (Number(o.compra) || 0);
+      if (o.pvp === '' || o.pvp == null) noPvp++;
+      if (o.compra === '' || o.compra == null) noCost++;
+    });
+    const ben = pvp - cost;
+    const warn = (noPvp ? `<br><small class="bad">${noPvp} carta${noPvp > 1 ? 's' : ''} sin PVP: el total sale más bajo de lo real.</small>` : '')
+               + (noCost ? `<br><small class="bad">${noCost} carta${noCost > 1 ? 's' : ''} sin precio de compra: el coste sale más bajo de lo real.</small>` : '');
+    $('#pksum').innerHTML = `<div style="display:flex;gap:6px 16px;flex-wrap:wrap;align-items:baseline">
+        <span><b>${n}</b> carta${n === 1 ? '' : 's'}</span><span>PVP <b>${money(pvp)}</b></span><span>Compra <b>${money(cost)}</b></span>
+        <span>Beneficio a PVP <b class="${ben >= 0 ? 'ok' : 'bad'}">${money(ben)}</b></span></div>${warn}`;
+
+    // Descuento: se manda el campo que se está tocando; el otro se recalcula.
+    const price = deal.mode === 'price' ? deal.v : pvp * (1 - deal.v / 100);
+    const pct = pvp > 0 ? (1 - price / pvp) * 100 : 0;
+    if (deal.mode === 'pct') $('#dprice').value = n ? price.toFixed(2).replace('.', ',') : '';
+    else $('#dpct').value = n && pvp > 0 ? pct1(pct) : '';
+    const gain = price - cost;
+    $('#dres').innerHTML = n ? `<div class="kv" style="margin-top:6px">
+        <span>Descuento</span><span>${money(pvp - price)} (${pct1(pct)} %)</span>
+        <span>Precio final</span><span><b>${money(price)}</b></span>
+        <span>Beneficio</span><span class="${gain >= 0 ? 'ok' : 'bad'}"><b>${money(gain)}</b>${cost > 0 ? ' · ' + pct1(gain / cost * 100) + ' % s/ coste' : ''}</span>
+      </div>${gain < 0 ? `<p class="bad" style="margin:6px 0 0">Por debajo del coste: pierdes ${money(-gain)}.</p>` : ''}` : '<p class="mute">Elige cartas abajo para ver los totales.</p>';
+
+    const m = Number(num($('#dmin').value)) || 0;
+    const minPrice = cost * (1 + m / 100);
+    $('#dmax').innerHTML = n ? (pvp <= 0 ? '' : minPrice > pvp
+      ? `<p class="bad" style="margin:6px 0 0">Con ese margen el precio mínimo (${money(minPrice)}) queda por encima del PVP (${money(pvp)}): no hay margen para rebajar.</p>`
+      : `<p style="margin:6px 0 0">Puedes bajar hasta <b>${money(minPrice)}</b>: descuento máximo <b>${money(pvp - minPrice)}</b> (${pct1((1 - minPrice / pvp) * 100)} %).</p>`) : '';
+  };
+
+  const rowHtml = o => {
+    const q = pack[o.id] || 0;
+    return `<div class="item${q ? ' sel' : ''}" data-id="${esc(o.id)}">
+      <div><b>${esc(o.nombre)}</b> <small>${esc(o.set)} ${esc(o.numero)}</small><br>
+        <small>${esc(o.id)}${o.tipo === 'Slab' ? ' · ' + esc(o.empresa) + ' ' + esc(o.nota) : ''} · stock ${o.stock}</small></div>
+      <div style="text-align:right"><small>PVP</small> <b>${money(o.pvp)}</b><br><small>compra ${money(o.compra)}</small>
+        ${q ? `<br><span style="white-space:nowrap"><button class="pm" data-d="-1">−</button> <b>${q}</b> <button class="pm" data-d="1">+</button></span>` : ''}</div>
+    </div>`;
+  };
+  const draw = () => {
+    const q = $('#pq').value.toLowerCase();
+    const rows = data.items.filter(o => o.stock > 0 && (!q || [o.id, o.nombre, o.set, o.numero].join(' ').toLowerCase().includes(q)))
+      .sort((a, b) => a.nombre.localeCompare(b.nombre));
+    $('#prows').innerHTML = rows.length ? rows.map(rowHtml).join('') : '<p class="mute">Sin resultados.</p>';
+  };
+  $('#prows').onclick = e => {
+    const el = e.target.closest('.item'); if (!el) return;
+    const o = data.items.find(x => x.id === el.dataset.id); if (!o) return;
+    const btn = e.target.closest('.pm');
+    const cur = pack[o.id] || 0;
+    let next = btn ? cur + Number(btn.dataset.d) : (cur ? 0 : 1);
+    next = Math.max(0, Math.min(o.stock, next));
+    if (next === cur && !btn) next = 0;
+    if (next) pack[o.id] = next; else delete pack[o.id];
+    const tmp = document.createElement('div'); tmp.innerHTML = rowHtml(o); el.replaceWith(tmp.firstElementChild);
+    recalc();
+  };
+  $('#pq').oninput = draw;
+  $('#pclr').onclick = () => { pack = {}; deal = { mode: 'pct', v: 0 }; $('#dpct').value = ''; draw(); recalc(); };
+  $('#dpct').oninput = e => { deal = { mode: 'pct', v: Math.max(0, Number(num(e.target.value)) || 0) }; recalc(); };
+  $('#dprice').oninput = e => { deal = { mode: 'price', v: Math.max(0, Number(num(e.target.value)) || 0) }; recalc(); };
+  $('#dmin').oninput = e => { lsSet('packMargin', e.target.value); recalc(); };
+  if (deal.mode === 'pct') $('#dpct').value = deal.v ? pct1(deal.v) : '';
+  else $('#dprice').value = deal.v ? deal.v.toFixed(2).replace('.', ',') : '';
+  draw(); recalc();
+}
+
 /* ---------- ETIQUETAS ---------- */
 const LBL_PRESETS = {
   r40x20: { n: 'Rollo 40 × 20 mm (cada cara 20 × 20)', w: 20, h: 20, k: 0.9 },
@@ -451,7 +550,7 @@ document.querySelectorAll('.nav').forEach(b => b.onclick = () => go(b.dataset.v)
 
 let full = Promise.resolve();   // carga completa en segundo plano
 function start() { if (INITIAL_ID) viewCard(INITIAL_ID); else viewList(); }
-async function go(v) { await full; ({ list: viewList, form: viewForm, sales: viewSales, sum: viewSum, labels: viewLabels })[v](); }
+async function go(v) { await full; ({ list: viewList, form: viewForm, sales: viewSales, pack: viewPack, sum: viewSum, labels: viewLabels })[v](); }
 (async () => {
   PIN = lsGet('pin') || '';
   if (!PIN) return showGate('');
