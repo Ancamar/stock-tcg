@@ -386,6 +386,24 @@ function viewSum() {
 /* ---------- PACK: suma de varias cartas y margen de descuento ---------- */
 let pack = {};                       // id -> unidades elegidas
 let deal = { mode: 'pct', v: 0 };    // descuento pedido: en % o como precio final
+
+/** Reparte el precio final del pack entre las cartas, proporcional a PVP × unidades, al céntimo exacto (la suma de las ventas = precio final). */
+function allocatePack(list, price) {
+  const total = Math.round(price * 100);
+  const w = list.map(({ o, q }) => (Number(o.pvp) || 0) * q);
+  const W = w.reduce((a, b) => a + b, 0);
+  const exact = w.map(x => total * x / W), cents = exact.map(Math.floor);
+  const rest = total - cents.reduce((a, b) => a + b, 0);
+  exact.map((x, i) => [x - Math.floor(x), i]).sort((a, b) => b[0] - a[0]).slice(0, rest).forEach(([, i]) => cents[i]++);
+  const rows = [], parts = [];
+  list.forEach(({ o, q }, i) => {
+    const u = Math.floor(cents[i] / q), r = cents[i] - u * q;   // r unidades salen 1 céntimo más caras
+    if (q - r > 0) rows.push({ id: o.id, cantidad: q - r, precio: u / 100 });
+    if (r > 0) rows.push({ id: o.id, cantidad: r, precio: (u + 1) / 100 });
+    parts.push({ o, q, total: cents[i] / 100 });
+  });
+  return { rows, parts };
+}
 function viewPack() {
   setNav('pack');
   $('#view').innerHTML = `
@@ -400,6 +418,15 @@ function viewPack() {
       <label style="margin-top:10px">Margen mínimo que quiero (% sobre el coste)<input id="dmin" inputmode="decimal" value="${esc(lsGet('packMargin') || '0')}"></label>
       <div id="dmax"></div>
     </div>
+    <div class="panel">
+      <b>Vender el pack</b>
+      <div class="row">
+        <label>Canal<select id="pcn">${CANALES.map(c => `<option ${c === (lsGet('canal') || CANALES[0]) ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
+        <label>Fecha<input id="pcd" type="date" value="${today()}"></label>
+      </div>
+      <details style="margin-top:6px"><summary class="mute">Cómo se reparte el precio entre las cartas</summary><div id="prep" style="margin-top:6px"></div></details>
+      <button class="p big" id="pksell" style="width:100%;margin-top:8px" disabled>Vender pack</button>
+    </div>
     <div class="row">
       <input id="pq" placeholder="Buscar nombre, set o ID…" style="flex:2 1 200px">
       <button id="pclr">Vaciar pack</button>
@@ -409,6 +436,7 @@ function viewPack() {
 
   const pct1 = v => (Math.round(v * 10) / 10).toString().replace('.', ',');
   const chosen = () => data.items.filter(o => pack[o.id] > 0).map(o => ({ o, q: Math.min(pack[o.id], o.stock) })).filter(x => x.q > 0);
+  let cur = { n: 0, price: 0, noPvp: 0 };
   const recalc = () => {
     let n = 0, pvp = 0, cost = 0, noPvp = 0, noCost = 0;
     chosen().forEach(({ o, q }) => {
@@ -440,6 +468,18 @@ function viewPack() {
     $('#dmax').innerHTML = n ? (pvp <= 0 ? '' : minPrice > pvp
       ? `<p class="bad" style="margin:6px 0 0">Con ese margen el precio mínimo (${money(minPrice)}) queda por encima del PVP (${money(pvp)}): no hay margen para rebajar.</p>`
       : `<p style="margin:6px 0 0">Puedes bajar hasta <b>${money(minPrice)}</b>: descuento máximo <b>${money(pvp - minPrice)}</b> (${pct1((1 - minPrice / pvp) * 100)} %).</p>`) : '';
+
+    // Venta del pack: el precio final (el que hayas puesto o salga del descuento) se reparte entre las cartas en proporción a su PVP.
+    cur = { n, price, noPvp };
+    const b = $('#pksell');
+    b.dataset.arm = ''; b.disabled = !n;
+    b.textContent = n ? `Vender pack (${n} carta${n === 1 ? '' : 's'}) por ${money(price)}` : 'Vender pack';
+    $('#prep').innerHTML = n && !noPvp && pvp > 0 && price >= 0
+      ? allocatePack(chosen(), price).parts.map(({ o, q, total }) => {
+          const g = total - q * (Number(o.compra) || 0);
+          return `<div class="row" style="margin:3px 0"><span>${esc(o.nombre)} ×${q}</span><span style="text-align:right">${money(total)} <small class="${g >= 0 ? 'ok' : 'bad'}">(${money(g)})</small></span></div>`;
+        }).join('') + '<p class="mute" style="margin:4px 0 0">Entre paréntesis, el beneficio de cada carta. La suma de las ventas es exactamente el precio final.</p>'
+      : '<p class="mute">Elige cartas y un precio final para ver el reparto.</p>';
   };
 
   const rowHtml = o => {
@@ -468,6 +508,21 @@ function viewPack() {
     if (next) pack[o.id] = next; else delete pack[o.id];
     const tmp = document.createElement('div'); tmp.innerHTML = rowHtml(o); el.replaceWith(tmp.firstElementChild);
     recalc();
+  };
+  $('#pksell').onclick = async function () {
+    const list = chosen();
+    if (!list.length) return toast('El pack está vacío');
+    if (cur.noPvp) return toast('Hay cartas sin PVP: ponles PVP antes de vender el pack (hace falta para repartir el precio)', 6000);
+    if (!(cur.price >= 0) || isNaN(cur.price)) return toast('Pon un precio final válido');
+    if (this.dataset.arm !== '1') { this.dataset.arm = '1'; this.textContent = '¿Seguro? Pulsa otra vez para vender por ' + money(cur.price); return; }
+    const al = allocatePack(list, cur.price);
+    this.disabled = true;
+    lsSet('canal', $('#pcn').value);
+    try {
+      apply(await run('sellPack', al.rows, $('#pcn').value, $('#pcd').value));
+      pack = {}; deal = { mode: 'pct', v: 0 };
+      toast('Pack vendido ✔', 4000); viewPack();
+    } catch (e) { toast('Error: ' + e.message, 7000); this.disabled = false; recalc(); }
   };
   $('#pq').oninput = draw;
   $('#pclr').onclick = () => { pack = {}; deal = { mode: 'pct', v: 0 }; $('#dpct').value = ''; draw(); recalc(); };
