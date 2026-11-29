@@ -202,9 +202,13 @@ function wireUndo(after) {
 /* Enlace a Cardmarket filtrado por idioma de la carta y estado mínimo Near Mint. */
 const CM_LANG = { EN: 1, FR: 2, DE: 3, ES: 4, IT: 5, CH: 6, JP: 7, KR: 10 };
 function cmUrl(o) {
-  const q = (o.nombre + ' ' + String(o.numero || '').split('/')[0]).trim();
   const l = CM_LANG[String(o.idioma).toUpperCase()];
-  return 'https://www.cardmarket.com/en/Pokemon/Products/Singles?searchString=' + encodeURIComponent(q).replace(/%20/g, '+') + (l ? '&language=' + l : '') + '&minCondition=' + (CM_COND[String(o.estado || 'NM').toUpperCase()] || 2);
+  const cond = CM_COND[String(o.estado || 'NM').toUpperCase()] || 2;
+  // Con el ID de Cardmarket (columna "ID Cardmarket") abre la ficha exacta de la carta, ya filtrada por idioma y estado.
+  if (o.cmid) return 'https://www.cardmarket.com/en/Pokemon/Products?idProduct=' + encodeURIComponent(o.cmid) + (l ? '&language=' + l : '') + '&minCondition=' + cond;
+  // Sin ID: búsqueda por nombre y número (Cardmarket solo aplica el filtro de idioma, devuelve una lista).
+  const q = (o.nombre + ' ' + String(o.numero || '').split('/')[0]).trim();
+  return 'https://www.cardmarket.com/en/Pokemon/Products/Singles?searchString=' + encodeURIComponent(q).replace(/%20/g, '+') + (l ? '&language=' + l : '') + '&minCondition=' + cond;
 }
 
 function viewCard(id) {
@@ -234,7 +238,7 @@ function viewCard(id) {
         </div>
         <div class="qr" style="flex:1 1 160px">${qrSvg(o.id)}</div>
       </div>
-      <div class="row"><button id="lbl">Imprimir etiqueta</button>${slab ? '' : `<a class="btn" href="${esc(cmUrl(o))}" target="_blank" rel="noopener">Ver en Cardmarket</a>`}<button id="del" class="bad">Eliminar carta</button></div>
+      <div class="row"><button id="lbl">Imprimir etiqueta</button>${slab ? '' : `<a class="btn" href="${esc(cmUrl(o))}" target="_blank" rel="noopener">${o.cmid ? 'Ver en Cardmarket' : 'Buscar en Cardmarket'}</a>`}<button id="del" class="bad">Eliminar carta</button></div>
     </div>
     ${o.stock > 0 ? `
     <div class="panel"><b>Vender</b>
