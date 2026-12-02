@@ -274,7 +274,7 @@ function viewCard(id) {
         </div>
         <div class="qr" style="flex:1 1 160px">${qrSvg(o.id)}</div>
       </div>
-      <div class="row"><button id="lbl">Imprimir etiqueta</button>${slab ? '' : `<a class="btn" href="${esc(cmUrl(o))}" target="_blank" rel="noopener">${o.cmid ? 'Ver en Cardmarket' : 'Buscar en Cardmarket'}</a>`}<button id="del" class="bad">Eliminar carta</button></div>
+      <div class="row">${slab ? '' : `<a class="btn" href="${esc(cmUrl(o))}" target="_blank" rel="noopener">${o.cmid ? 'Ver en Cardmarket' : 'Buscar en Cardmarket'}</a>`}<button id="del" class="bad">Eliminar carta</button></div>
     </div>
     ${o.stock > 0 ? `
     <div class="panel"><b>Vender</b>
@@ -290,7 +290,6 @@ function viewCard(id) {
       <button class="p big" id="sok" style="width:100%;margin-top:8px">Registrar venta</button>
     </div>` : ''}
     <div class="panel"><b>Ventas de esta carta</b>${hist.length ? saleRows(hist, false) : '<p class="mute">Aún no hay ventas.</p>'}</div>`;
-  $('#lbl').onclick = () => printLabels([o]);
   $('#epvp').onclick = async () => {
     const p = prompt('Nuevo PVP (€)', o.pvp);
     if (p === null) return;
@@ -554,11 +553,7 @@ function viewPack() {
 /* ---------- ETIQUETAS ---------- */
 const LBL_PRESETS = {
   r50x30: { n: 'Rollo 50 × 30 mm, doblez vertical (cada cara 25 × 30)', v50: 1 },
-  r50x30r: { n: 'Rollo 50 × 30 mm, doblez vertical, texto girado (esquina inferior derecha)', v50: 2 },
-  r40x30h: { n: 'Rollo 40 × 30 mm, doblez horizontal (cada cara 40 × 15)', hz: true },
-  r30x20: { n: 'Rollo 30 × 20 mm (cada cara 15 × 20)', w: 15, h: 20, k: 0.7 },
-  r40x20: { n: 'Rollo 40 × 20 mm (cada cara 20 × 20)', w: 20, h: 20, k: 0.9 },
-  r40x30: { n: 'Rollo 40 × 30 mm (cada cara 20 × 30)', w: 20, h: 30, k: 0.9 }
+  r50x30r: { n: 'Rollo 50 × 30 mm, doblez vertical, texto girado (esquina inferior derecha)', v50: 2 }
 };
 const LBL_DEFAULT = 'r50x30';
 function labelCfg() {
@@ -571,9 +566,7 @@ function viewLabels() {
     <div class="panel">
       <label>Tamaño de la etiqueta<select id="lp">${Object.keys(LBL_PRESETS).map(k => `<option value="${k}">${LBL_PRESETS[k].n}</option>`).join('')}</select></label>
       <p class="mute" id="ldesc" style="margin:4px 0"></p>
-      <div class="row"><button id="all">Marcar todas</button><button id="none">Ninguna</button><button class="p" id="go">Imprimir seleccionadas</button></div>
-      <div class="row"><button id="pdf">PDF para la impresora de etiquetas (una por página)</button></div>
-      <p class="mute" style="margin:4px 0">En el diálogo de impresión desactiva márgenes/encabezados y usa escala 100 %. Prueba antes en papel normal.</p>
+      <div class="row"><button id="all">Marcar todas</button><button id="none">Ninguna</button><button class="p" id="pdf">Crear PDF de etiquetas</button></div>
     </div>
     ${cand.map(o => `<label class="item" style="color:var(--tx);font-size:15px"><span><input type="checkbox" class="ck" value="${esc(o.id)}" style="width:auto"> <b>${esc(o.id)}</b> ${esc(o.nombre)}</span></label>`).join('') || '<p class="mute">No hay artículos en stock.</p>'}`;
   const lp = $('#lp');
@@ -591,11 +584,6 @@ function viewLabels() {
   const ck = () => [...document.querySelectorAll('.ck')];
   $('#all').onclick = () => ck().forEach(c => c.checked = true);
   $('#none').onclick = () => ck().forEach(c => c.checked = false);
-  $('#go').onclick = () => {
-    const ids = ck().filter(c => c.checked).map(c => c.value);
-    if (!ids.length) return toast('Selecciona alguna');
-    printLabels(data.items.filter(o => ids.includes(o.id)));
-  };
   $('#pdf').onclick = async () => {
     const ids = ck().filter(c => c.checked).map(c => c.value);
     if (!ids.length) return toast('Selecciona alguna');
