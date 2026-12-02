@@ -635,7 +635,7 @@ function printLabelsV50(list, rot) {
       <div class="vb">${qrSvgDots5(o.id)}</div>
     </div>`;
   }).join('');
-  setTimeout(() => window.print(), 150);
+  window.print();
 }
 function printLabelsHz(list) {
   const price = o => (o.pvp === '' || o.pvp == null) ? '' : (Number(o.pvp) % 1 ? Number(o.pvp).toFixed(2) : String(Number(o.pvp))).replace('.', ',') + ' €';
@@ -651,7 +651,7 @@ function printLabelsHz(list) {
       <div class="hb">${qrSvgDots(o.id)}<div class="id">${esc(o.id)}</div></div>
     </div>`;
   }).join('');
-  setTimeout(() => window.print(), 150);
+  window.print();
 }
 function printLabels(list, w, h, k) {
   if (!w) { const c = labelCfg(); if (c.v50) return printLabelsV50(list, c.v50 === 2); if (c.hz) return printLabelsHz(list); w = c.w; h = c.h; k = c.k; }
@@ -669,7 +669,7 @@ function printLabels(list, w, h, k) {
         <div style="width:${qs}mm;height:${qs}mm;flex:none">${qrSvg(o.id).replace('<svg', '<svg style="width:100%;height:100%"')}</div>
       </div>
     </div>`).join('');
-  setTimeout(() => window.print(), 150);
+  window.print();
 }
 
 /* ---------- ROUTER ---------- */
