@@ -93,6 +93,7 @@
 <div id="msg"></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script>
 const API_URL = 'https://script.google.com/macros/s/AKfycbyBDAHSwoiK96DzQQaO7dS9YIEPJzdWe_SNY7nBItyyByNGDhuKdLzAg418uod27Uvj/exec';
 const INITIAL_ID = (new URLSearchParams(location.search).get('id') || '').replace(/[^A-Za-z0-9.\-]/g, '');
@@ -571,6 +572,7 @@ function viewLabels() {
       <label>Tamaño de la etiqueta<select id="lp">${Object.keys(LBL_PRESETS).map(k => `<option value="${k}">${LBL_PRESETS[k].n}</option>`).join('')}</select></label>
       <p class="mute" id="ldesc" style="margin:4px 0"></p>
       <div class="row"><button id="all">Marcar todas</button><button id="none">Ninguna</button><button class="p" id="go">Imprimir seleccionadas</button></div>
+      <div class="row"><button id="pdf">PDF para la impresora de etiquetas (una por página)</button></div>
       <p class="mute" style="margin:4px 0">En el diálogo de impresión desactiva márgenes/encabezados y usa escala 100 %. Prueba antes en papel normal.</p>
     </div>
     ${cand.map(o => `<label class="item" style="color:var(--tx);font-size:15px"><span><input type="checkbox" class="ck" value="${esc(o.id)}" style="width:auto"> <b>${esc(o.id)}</b> ${esc(o.nombre)}</span></label>`).join('') || '<p class="mute">No hay artículos en stock.</p>'}`;
@@ -594,6 +596,24 @@ function viewLabels() {
     if (!ids.length) return toast('Selecciona alguna');
     printLabels(data.items.filter(o => ids.includes(o.id)));
   };
+  $('#pdf').onclick = async () => {
+    const ids = ck().filter(c => c.checked).map(c => c.value);
+    if (!ids.length) return toast('Selecciona alguna');
+    const c = labelCfg();
+    if (!c.v50) return toast('El PDF solo está para los tamaños 50 × 30 mm. Elige uno de ellos arriba.', 5000);
+    if (!window.jspdf) return toast('No se ha podido cargar el generador de PDF. Comprueba la conexión y recarga.', 5000);
+    let doc;
+    try { doc = labelsPdf(data.items.filter(o => ids.includes(o.id)), c.v50 === 2); }
+    catch (e) { return toast('Error al crear el PDF: ' + e.message, 7000); }
+    const blob = doc.output('blob');
+    const file = new File([blob], 'etiquetas.pdf', { type: 'application/pdf' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      try { await navigator.share({ files: [file], title: 'Etiquetas' }); }
+      catch (e) { if (e.name !== 'AbortError') toast('No se pudo compartir: ' + e.message, 6000); }
+    } else {
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'etiquetas.pdf'; document.body.appendChild(a); a.click(); a.remove();
+    }
+  };
 }
 
 const SET_LANG = { EN: 'EN', ES: 'EN', JP: 'JP', KR: 'KR', CH: 'CH' };
@@ -615,29 +635,103 @@ function qrSvgDots5(id) {
   for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (q.isDark(r, c)) d += 'M' + (c + 2) + ' ' + (r + 2) + 'h1v1h-1z';
   return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + tot + ' ' + tot + '" width="' + mm + 'mm" height="' + mm + 'mm"><path d="' + d + '" fill="#000"/></svg>';
 }
+/* Etiqueta 50 x 30: datos y medidas comunes a la impresión normal y al PDF */
+function v50Fields(o) {
+  const full = String(setName(o.set, o.idioma)), m = full.match(/^(.*) \((\d{4})\)$/);
+  const p = (o.pvp === '' || o.pvp == null) ? '' : (Number(o.pvp) % 1 ? Number(o.pvp).toFixed(2) : String(Number(o.pvp))).replace('.', ',') + ' €';
+  const est = o.tipo === 'Slab' ? [o.empresa, o.nota].filter(Boolean).join(' ') : o.estado;
+  return { exp: m ? m[1] : full, cod: [o.set, o.numero].filter(Boolean).join(' '), ae: [m ? m[2] : '', est].filter(Boolean).join(' · '), p };
+}
+const v50PriceSz = t => t.length <= 4 ? 20 : t.length <= 5 ? 17 : t.length <= 6 ? 15 : 13;
+// mayor tamaño (9 a 6,5 pt) con el que la expansión cabe en 3 líneas y sin pisar el resto del texto
+function v50ExpSz(t, rot) {
+  const wmm = rot ? 27.8 : 22.8, hmm = rot ? 9 : 14;
+  const w = Math.max(...t.split(/\s+/).map(s => s.length), 1);
+  for (let pt = 9; pt >= 6.5; pt -= 0.5) {
+    const lines = Math.ceil(t.length * 0.245 * pt * 1.15 / wmm);
+    if (w * 0.245 * pt <= wmm && lines <= 3 && lines * pt * 0.395 <= hmm) return pt;
+  }
+  return 6.5;
+}
+// Tamaño de página = tamaño de la etiqueta y una etiqueta por página (impresoras de etiquetas)
+function setPageStyle(css) {
+  let s = document.getElementById('pgsz');
+  if (!s) { s = document.createElement('style'); s.id = 'pgsz'; document.head.appendChild(s); }
+  s.textContent = css || '';
+}
 function printLabelsV50(list, rot) {
-  const price = o => (o.pvp === '' || o.pvp == null) ? '' : (Number(o.pvp) % 1 ? Number(o.pvp).toFixed(2) : String(Number(o.pvp))).replace('.', ',') + ' €';
-  const priceSz = t => t.length <= 4 ? 20 : t.length <= 5 ? 17 : t.length <= 6 ? 15 : 13;
-  const wmm = rot ? 27.8 : 22.8;           // ancho útil del texto en mm
-  const expSz = t => {                    // mayor tamaño (9 a 6,5 pt) con el que cabe en 3 líneas
-    const w = Math.max(...t.split(/\s+/).map(s => s.length), 1);
-    for (let pt = 9; pt >= 6.5; pt -= 0.5) if (w * 0.245 * pt <= wmm && Math.ceil(t.length * 0.245 * pt * 1.15 / wmm) <= 3) return pt;
-    return 6.5;
-  };
+  setPageStyle('@media print { @page { size: 50mm 30mm; margin: 0 } #print { display:block !important } #print .wrap { margin:0 !important; outline:none !important; break-after:page; page-break-after:always } #print .wrap:last-child { break-after:auto; page-break-after:auto } }');
   $('#print').innerHTML = list.map(o => {
-    const full = String(setName(o.set, o.idioma)), m = full.match(/^(.*) \((\d{4})\)$/);
-    const exp = m ? m[1] : full, anio = m ? m[2] : '';
-    const cod = [o.set, o.numero].filter(Boolean).join(' '), p = price(o);
-    const est = o.tipo === 'Slab' ? [o.empresa, o.nota].filter(Boolean).join(' ') : o.estado;
-    const ae = [anio, est].filter(Boolean).join(' · ');
+    const f = v50Fields(o);
     return `<div class="wrap v50">
-      <div class="vf${rot ? ' rot' : ''}"><div class="vc"><div><b style="font-size:${expSz(exp)}pt">${esc(exp)}</b><div class="c">${esc(cod)}</div><div class="e">${esc(ae)}</div></div><div class="p" style="font-size:${priceSz(p)}pt">${esc(p)}</div></div></div>
+      <div class="vf${rot ? ' rot' : ''}"><div class="vc"><div><b style="font-size:${v50ExpSz(f.exp, rot)}pt">${esc(f.exp)}</b><div class="c">${esc(f.cod)}</div><div class="e">${esc(f.ae)}</div></div><div class="p" style="font-size:${v50PriceSz(f.p)}pt">${esc(f.p)}</div></div></div>
       <div class="vb">${qrSvgDots5(o.id)}</div>
     </div>`;
   }).join('');
   window.print();
 }
+// PDF con una etiqueta por página (50 x 30 mm exactos) para abrirlo con la app de la impresora
+function labelsPdf(list, rot) {
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ unit: 'mm', format: [50, 30], orientation: 'landscape' });
+  const san = s => String(s).replace(/[^\x20-\x7E -ÿ€‘’“”–—•…]/g, '?');
+  const fw = rot ? 30 : 25, fh = rot ? 25 : 30, PL = 1.1, PT = 1.2, PB = 1.0, wmm = fw - 2 * PL;
+  const PT_MM = 0.3528;
+  list.forEach((o, idx) => {
+    if (idx) doc.addPage([50, 30], 'landscape');
+    const f = v50Fields(o);
+    // coordenadas de la cara delantera (x a la derecha, y hacia abajo) -> página; girada 90° si rot
+    const map = (x, y) => rot ? [y, 30 - x] : [x, y];
+    const put = (str, x, y, size, bold, right) => {
+      doc.setFont('helvetica', bold ? 'bold' : 'normal'); doc.setFontSize(size);
+      str = san(str);
+      if (right) x -= doc.getTextWidth(str);
+      const [X, Y] = map(x, y);
+      doc.text(str, X, Y, rot ? { angle: 90 } : undefined);
+    };
+    const fit = (str, size, bold) => {            // encoge o recorta con "…" para que quepa en el ancho útil
+      doc.setFont('helvetica', bold ? 'bold' : 'normal'); str = san(str);
+      let s = size; doc.setFontSize(s);
+      while (doc.getTextWidth(str) > wmm && s > 5.5) { s -= 0.5; doc.setFontSize(s); }
+      while (doc.getTextWidth(str) > wmm && str.length > 1) { str = str.slice(0, -2) + '…'; }
+      return [str, s];
+    };
+    doc.setTextColor(0, 0, 0);
+    // expansión (negrita, hasta 3 líneas)
+    const esz = v50ExpSz(f.exp, rot);
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(esz);
+    let lines = doc.splitTextToSize(san(f.exp), wmm);
+    if (lines.length > 3) { lines = lines.slice(0, 3); lines[2] = lines[2].replace(/.{0,2}$/, '…'); }
+    let y = PT; const lh = esz * PT_MM * 1.12;
+    lines.forEach((ln, i) => { put(ln, PL, y + esz * PT_MM * 0.82 + i * lh, esz, true); });
+    y += lines.length * lh + 0.7;
+    const [c, cs] = fit(f.cod, 8, false);
+    put(c, PL, y + cs * PT_MM * 0.82, cs, false);
+    y += cs * PT_MM * 1.15 + 0.3;
+    const [e, es] = fit(f.ae, 7, false);
+    put(e, PL, y + es * PT_MM * 0.82, es, false);
+    // precio abajo a la derecha
+    const [pp, ps] = fit(f.p, v50PriceSz(f.p), true);
+    put(pp, fw - PL, fh - PB - 0.3, ps, true, true);
+    // doblez y QR detrás
+    doc.setDrawColor(136, 136, 136); doc.setLineWidth(0.2); doc.setLineDashPattern([0.6, 0.6], 0);
+    doc.line(25, 0, 25, 30); doc.setLineDashPattern([], 0);
+    const q = qrcode(0, 'M'); q.addData(BASE_URL + '?id=' + encodeURIComponent(o.id)); q.make();
+    const n = q.getModuleCount(), S = 0.625, tot = (n + 4) * S, x0 = 25 + (25 - tot) / 2 + 2 * S, y0 = (30 - tot) / 2 + 2 * S;
+    doc.setFillColor(0, 0, 0);
+    for (let r = 0; r < n; r++) {
+      let c0 = -1;
+      for (let k = 0; k <= n; k++) {
+        const dark = k < n && q.isDark(r, k);
+        if (dark && c0 < 0) c0 = k;
+        if (!dark && c0 >= 0) { doc.rect(x0 + c0 * S, y0 + r * S, (k - c0) * S, S + 0.02, 'F'); c0 = -1; }
+      }
+    }
+  });
+  return doc;
+}
 function printLabelsHz(list) {
+  setPageStyle('');
   const price = o => (o.pvp === '' || o.pvp == null) ? '' : (Number(o.pvp) % 1 ? Number(o.pvp).toFixed(2) : String(Number(o.pvp))).replace('.', ',') + ' €';
   // El nombre cabe en una línea si puede (hasta 7,5 pt); si no, pasa a dos líneas de 7,5 pt
   const nameSz = t => { const w = Math.max(...t.split(/\s+/).map(s => s.length), 1); const one = 37 / (t.length * 0.245); return Math.max(6, Math.min(one >= 7.5 ? Math.min(10, one) : 7.5, 37 / (w * 0.245))); };
@@ -654,6 +748,7 @@ function printLabelsHz(list) {
   window.print();
 }
 function printLabels(list, w, h, k) {
+  setPageStyle('');
   if (!w) { const c = labelCfg(); if (c.v50) return printLabelsV50(list, c.v50 === 2); if (c.hz) return printLabelsHz(list); w = c.w; h = c.h; k = c.k; }
   // Etiqueta que abraza el lateral: dos caras lado a lado (w x h cada una) con doblez vertical.
   // Izquierda = DELANTE (nombre, set, PVP). Derecha = DETRÁS (solo QR).
