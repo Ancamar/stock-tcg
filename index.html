@@ -131,10 +131,62 @@ function qrSvg(id) {
   return q.createSvgTag(4, 2).replace(/ width="\d+"/, '').replace(/ height="\d+"/, '');
 }
 
-/* Foto de la carta: casilla gris con la imagen encima (si no carga, queda el hueco gris). */
+/* Foto de la carta: casilla gris con la imagen encima. Prioridad: foto propia (hecha con el móvil) > imagen automática. */
+function fotoLocal(o) {
+  if (!o.fotoV) return '';
+  try { const j = JSON.parse(localStorage.getItem('foto:' + o.id) || 'null'); return j && j.v === o.fotoV ? j.d : ''; } catch (e) { return ''; }
+}
+function imgSrc(o) { return fotoLocal(o) || o.img || ''; }
+function imgTag(s, lazy) { return `<img src="${esc(s)}" alt="" ${lazy ? 'loading="lazy" ' : ''}referrerpolicy="no-referrer" onerror="this.remove()">`; }
 function thumb(o, big) {
   if (o.tipo === 'Slab') return '';
-  return `<span class="thumb${big ? ' big' : ''}" data-img="${esc(o.id)}">${o.img ? `<img src="${esc(o.img)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}</span>`;
+  const s = imgSrc(o);
+  return `<span class="thumb${big ? ' big' : ''}" data-img="${esc(o.id)}">${s ? imgTag(s, true) : ''}</span>`;
+}
+function setThumb(o) {
+  const s = imgSrc(o);
+  document.querySelectorAll('.thumb[data-img="' + CSS.escape(o.id) + '"]').forEach(el => { el.innerHTML = s ? imgTag(s) : ''; });
+}
+/* Segundo plano: baja las fotos propias a este navegador y busca la imagen de las cartas fuera de TCGGO (JP, KR, CH; sin coste de consultas). */
+let imgBusy = false;
+async function loadImages(first) {
+  if (imgBusy) return;
+  imgBusy = true;
+  try {
+    const free = o => !['EN', 'ES', 'DE', 'FR', 'IT'].includes(String(o.idioma).toUpperCase());
+    const list = data.items.filter(o => o.tipo === 'Single' && ((o.fotoV && !fotoLocal(o)) || (!o.fotoV && !o.img && o.imgTry && free(o))));
+    if (first) list.sort((a, b) => (b.id === first) - (a.id === first));
+    for (const o of list) {
+      try {
+        if (o.fotoV) {
+          const d = await run('getFoto', o.id);
+          if (d) { try { localStorage.setItem('foto:' + o.id, JSON.stringify({ v: o.fotoV, d })); } catch (e) {} }
+        } else {
+          o.imgTry = false;
+          const u = await run('fetchImagen', o.id);
+          if (u) o.img = u;
+        }
+      } catch (e) { break; }
+      setThumb(o);
+    }
+  } finally { imgBusy = false; }
+}
+/* Foto propia: se reduce en el móvil y se guarda en la hoja (hoja "Fotos"). */
+function resizePhoto(file) {
+  return new Promise((res, rej) => {
+    const im = new Image(), url = URL.createObjectURL(file);
+    im.onload = () => {
+      const k = 320 / Math.max(im.width, im.height), c = document.createElement('canvas');
+      c.width = Math.round(im.width * Math.min(k, 1)); c.height = Math.round(im.height * Math.min(k, 1));
+      c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      let q = 0.75, d = c.toDataURL('image/jpeg', q);
+      while (d.length > 46000 && q > 0.3) { q -= 0.1; d = c.toDataURL('image/jpeg', q); }
+      d.length > 46000 ? rej(new Error('La foto es demasiado grande')) : res(d);
+    };
+    im.onerror = () => rej(new Error('No se puede leer la foto'));
+    im.src = url;
+  });
 }
 
 /* ---------- LISTA ---------- */
@@ -167,6 +219,7 @@ function viewList() {
         <div style="text-align:right"><small>PVP</small> <b>${money(o.pvp)}</b><br><small>compra ${money(o.compra)}</small><br><span class="tag ${o.stock > 0 ? '' : 'bad'}">${o.stock > 0 ? 'x' + o.stock : 'agotada'}</span></div>
       </div>`).join('') : '<p class="mute">Sin resultados.</p>';
     document.querySelectorAll('.item').forEach(el => el.onclick = () => viewCard(el.dataset.id));
+    loadImages();
   };
   $('#q').oninput = e => { filt.q = e.target.value; draw(); };
   $('#ft').onchange = e => { filt.tipo = e.target.value; draw(); };
@@ -232,7 +285,7 @@ function viewCard(id) {
           <span>Compradas / vendidas</span><span>${o.comprada || 0} / ${o.vendidas || 0}</span>
           <span>Beneficio acum.</span><span class="${(o.beneficio || 0) >= 0 ? 'ok' : 'bad'}"><b>${money(o.beneficio === '' ? 0 : o.beneficio)}</b></span>
         </div>
-        ${slab ? '' : `<div style="flex:0 0 auto">${thumb(o, true)}</div>`}
+        ${slab ? '' : `<div style="flex:0 0 auto;text-align:center">${thumb(o, true)}<br><button id="fbtn" style="padding:2px 8px;margin-top:4px">📷 Foto</button><input id="foto" type="file" accept="image/*" capture="environment" hidden></div>`}
         <div class="qr" style="flex:1 1 160px">${qrSvg(o.id)}</div>
       </div>
       <div class="row">${slab ? '' : `<a class="btn" href="${esc(cmUrl(o))}" target="_blank" rel="noopener">${o.cmid ? 'Ver en Cardmarket' : 'Buscar en Cardmarket'}</a>`}<button id="del" class="bad">Eliminar carta</button></div>
@@ -251,15 +304,28 @@ function viewCard(id) {
       <button class="p big" id="sok" style="width:100%;margin-top:8px">Registrar venta</button>
     </div>` : ''}
     <div class="panel"><b>Ventas de esta carta</b>${hist.length ? saleRows(hist, false) : '<p class="mute">Aún no hay ventas.</p>'}</div>`;
+  if (!slab && o.fotoV && !fotoLocal(o)) loadImages(o.id);
   // Con ID de Cardmarket y sin foto guardada: se pide una sola vez a TCGGO y se queda guardada.
   if (!slab && !o.img && o.imgTry) {
     o.imgTry = false;
     run('fetchImagen', o.id).then(u => {
       if (!u) return;
       o.img = u;
-      const el = document.querySelector('.thumb.big[data-img="' + CSS.escape(o.id) + '"]');
-      if (el) el.innerHTML = `<img src="${esc(u)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()">`;
+      setThumb(o);
     }).catch(() => {});
+  }
+  if (!slab) {
+    $('#fbtn').onclick = () => $('#foto').click();
+    $('#foto').onchange = async e => {
+      const f = e.target.files[0]; if (!f) return;
+      try {
+        const d = await resizePhoto(f);
+        await run('guardarFoto', o.id, d);
+        o.fotoV = d.length;
+        try { localStorage.setItem('foto:' + o.id, JSON.stringify({ v: o.fotoV, d })); } catch (x) {}
+        setThumb(o); toast('Foto guardada');
+      } catch (x) { toast('Error: ' + x.message, 5000); }
+    };
   }
   $('#epvp').onclick = async () => {
     const p = prompt('Nuevo PVP (€)', o.pvp);
