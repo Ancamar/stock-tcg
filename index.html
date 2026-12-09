@@ -26,6 +26,9 @@
   .item { background:var(--card); border:1px solid var(--bd); border-radius:10px; padding:10px 12px; margin:8px 0; display:flex; justify-content:space-between; gap:10px; cursor:pointer; }
   .item small, .mute { color:var(--mute); }
   .item.sel { border-color:var(--ac); }
+  .thumb { display:inline-block; flex:none; width:44px; height:62px; border-radius:4px; background:#d9dce1; overflow:hidden; vertical-align:top; }
+  .thumb.big { width:110px; height:154px; border-radius:6px; }
+  .thumb img { width:100%; height:100%; object-fit:cover; display:block; }
   .pm { min-width:40px; padding:6px 10px; }
   .tag { font-size:12px; padding:2px 8px; border-radius:99px; border:1px solid var(--bd); white-space:nowrap; }
   .ok { color:var(--ok); } .bad { color:var(--bad); }
@@ -128,6 +131,12 @@ function qrSvg(id) {
   return q.createSvgTag(4, 2).replace(/ width="\d+"/, '').replace(/ height="\d+"/, '');
 }
 
+/* Foto de la carta: casilla gris con la imagen encima (si no carga, queda el hueco gris). */
+function thumb(o, big) {
+  if (o.tipo === 'Slab') return '';
+  return `<span class="thumb${big ? ' big' : ''}" data-img="${esc(o.id)}">${o.img ? `<img src="${esc(o.img)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}</span>`;
+}
+
 /* ---------- LISTA ---------- */
 function viewList() {
   setNav('list');
@@ -153,7 +162,7 @@ function viewList() {
       });
     $('#rows').innerHTML = rows.length ? rows.map(o => `
       <div class="item" data-id="${esc(o.id)}">
-        <div><b>${esc(o.nombre)}</b> <small>${esc(o.set)} ${esc(o.numero)}</small><br>
+        ${thumb(o)}<div style="flex:1"><b>${esc(o.nombre)}</b> <small>${esc(o.set)} ${esc(o.numero)}</small><br>
           <small>${esc(o.id)}${o.tipo === 'Slab' ? ' · ' + esc(o.empresa) + ' ' + esc(o.nota) : ''}</small>${o.alta ? '<br><small>alta ' + fdate(o.alta) + '</small>' : ''}</div>
         <div style="text-align:right"><small>PVP</small> <b>${money(o.pvp)}</b><br><small>compra ${money(o.compra)}</small><br><span class="tag ${o.stock > 0 ? '' : 'bad'}">${o.stock > 0 ? 'x' + o.stock : 'agotada'}</span></div>
       </div>`).join('') : '<p class="mute">Sin resultados.</p>';
@@ -223,6 +232,7 @@ function viewCard(id) {
           <span>Compradas / vendidas</span><span>${o.comprada || 0} / ${o.vendidas || 0}</span>
           <span>Beneficio acum.</span><span class="${(o.beneficio || 0) >= 0 ? 'ok' : 'bad'}"><b>${money(o.beneficio === '' ? 0 : o.beneficio)}</b></span>
         </div>
+        ${slab ? '' : `<div style="flex:0 0 auto">${thumb(o, true)}</div>`}
         <div class="qr" style="flex:1 1 160px">${qrSvg(o.id)}</div>
       </div>
       <div class="row">${slab ? '' : `<a class="btn" href="${esc(cmUrl(o))}" target="_blank" rel="noopener">${o.cmid ? 'Ver en Cardmarket' : 'Buscar en Cardmarket'}</a>`}<button id="del" class="bad">Eliminar carta</button></div>
@@ -241,6 +251,16 @@ function viewCard(id) {
       <button class="p big" id="sok" style="width:100%;margin-top:8px">Registrar venta</button>
     </div>` : ''}
     <div class="panel"><b>Ventas de esta carta</b>${hist.length ? saleRows(hist, false) : '<p class="mute">Aún no hay ventas.</p>'}</div>`;
+  // Con ID de Cardmarket y sin foto guardada: se pide una sola vez a TCGGO y se queda guardada.
+  if (!slab && !o.img && o.imgTry) {
+    o.imgTry = false;
+    run('fetchImagen', o.id).then(u => {
+      if (!u) return;
+      o.img = u;
+      const el = document.querySelector('.thumb.big[data-img="' + CSS.escape(o.id) + '"]');
+      if (el) el.innerHTML = `<img src="${esc(u)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()">`;
+    }).catch(() => {});
+  }
   $('#epvp').onclick = async () => {
     const p = prompt('Nuevo PVP (€)', o.pvp);
     if (p === null) return;
