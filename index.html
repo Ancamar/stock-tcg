@@ -124,13 +124,14 @@ function flushQ() {
         try {
           const r = await call(it.fn, it.a, it.op);
           const d = r && r.items ? r : (r && r.data);
-          if (d && d.items) apply(d);
+          qSet(qGet().slice(1));
+          if (d && d.items) { apply(d); qGet().forEach(x => x.rows && localSell(x.rows)); }   // las ventas aún en cola siguen descontadas
           sent++;
         } catch (e) {
           if (e.net || /CODIGO/.test(e.message)) break;   // sin red o código caducado: se queda en cola
           qSet(qGet('qfail').concat({ label: it.label, err: e.message }), 'qfail');
+          qSet(qGet().slice(1));
         }
-        qSet(qGet().slice(1));
       }
     } finally { flushing = null; qDraw(); }
     if (sent && !qGet().length) toast('Pendientes enviados a la hoja ✔', 4000);
@@ -146,6 +147,12 @@ async function runW(fn, label, ...a) {
   }
   qSet(qGet().concat({ op, fn, a, label, t: Date.now() }));
   return { queued: true };
+}
+/* Venta instantánea: descuenta en el móvil, la deja en cola y la envía en segundo plano. */
+function sellFast(fn, label, rows, ...a) {
+  localSell(rows);
+  qSet(qGet().concat({ op: uid(), fn, a, label, rows, t: Date.now() }));
+  flushQ();
 }
 function localSell(rows) {
   rows.forEach(r => { const o = data.items.find(x => x.id === r.id); if (o) o.stock = Math.max(0, o.stock - r.cantidad); });
@@ -421,9 +428,8 @@ function viewCard(id) {
       $('#sok').disabled = true;
       lsSet('canal', $('#sc').value);
       try {
-        const r = await runW('sell', 'Venta ' + o.nombre + ' x' + q + ' a ' + p + '€', o.id, q, p, $('#sc').value, $('#sd').value);
-        if (r.queued) { localSell([{ id: o.id, cantidad: q }]); toast('Venta guardada SIN CONEXIÓN ⏳ — se enviará sola', 5000); }
-        else { apply(r); toast('Venta registrada ✔'); }
+        sellFast('sell', 'Venta ' + o.nombre + ' x' + q + ' a ' + p + '€', [{ id: o.id, cantidad: q }], o.id, q, p, $('#sc').value, $('#sd').value);
+        toast(navigator.onLine === false ? 'Venta guardada SIN CONEXIÓN ⏳ — se enviará sola' : 'Venta registrada ✔', 3500);
         viewCard(o.id);
       }
       catch (e) { toast('Error: ' + e.message, 6000); $('#sok').disabled = false; }
@@ -644,9 +650,8 @@ function viewPack() {
     this.disabled = true;
     lsSet('canal', $('#pcn').value);
     try {
-      const r = await runW('sellPack', 'Pack de ' + al.rows.length + ' líneas', al.rows, $('#pcn').value, $('#pcd').value);
-      if (r.queued) { localSell(al.rows); toast('Pack guardado SIN CONEXIÓN ⏳ — se enviará solo', 5000); }
-      else { apply(r); toast('Pack vendido ✔', 4000); }
+      sellFast('sellPack', 'Pack de ' + al.rows.length + ' líneas', al.rows, al.rows, $('#pcn').value, $('#pcd').value);
+      toast(navigator.onLine === false ? 'Pack guardado SIN CONEXIÓN ⏳ — se enviará solo' : 'Pack vendido ✔', 4000);
       pack = {}; deal = { mode: 'pct', v: 0 }; viewPack();
     } catch (e) { toast('Error: ' + e.message, 7000); this.disabled = false; recalc(); }
   };
