@@ -74,7 +74,7 @@ let PIN = '';
 const call = async (fn, a, op) => {
   let r;
   const ac = op ? new AbortController() : null;
-  const tm = ac && setTimeout(() => ac.abort(), 20000);
+  const tm = ac && setTimeout(() => ac.abort(), 45000);
   try {
     const res = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ fn, op, args: [PIN, ...a] }), signal: ac ? ac.signal : undefined });
     r = await res.json();
@@ -127,7 +127,7 @@ function flushQ() {
           if (d && d.items) apply(d);
           sent++;
         } catch (e) {
-          if (e.net) break;
+          if (e.net || /CODIGO/.test(e.message)) break;   // sin red o código caducado: se queda en cola
           qSet(qGet('qfail').concat({ label: it.label, err: e.message }), 'qfail');
         }
         qSet(qGet().slice(1));
