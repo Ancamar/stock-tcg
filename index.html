@@ -41,6 +41,7 @@
   .qr svg { width:150px; height:150px; background:#fff; padding:6px; border-radius:8px; }
   .stat b { font-size:20px; display:block; }
   .big { font-size:18px; padding:12px; }
+  #qbar.bad { background:#fecaca; }
   #msg { position:fixed; bottom:12px; left:50%; transform:translateX(-50%); background:var(--tx); color:var(--bg); padding:8px 14px; border-radius:8px; display:none; max-width:90vw; z-index:5; }
 </style>
 </head>
@@ -54,6 +55,7 @@
   <button class="nav" data-v="sum">Resumen</button>
   <button class="nav" data-v="labels">Etiquetas</button>
 </header>
+<div id="qbar" style="display:none;position:sticky;top:0;z-index:4;padding:8px 12px;background:#fde68a;color:#1b1f24;font-weight:600;cursor:pointer"></div>
 <main id="view">Cargando…</main>
 <div id="msg"></div>
 
@@ -69,12 +71,15 @@ const money = v => (v === '' || v == null || isNaN(v)) ? '—' : eur.format(v);
 const today = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let PIN = '';
-const run = async (fn, ...a) => {
+const call = async (fn, a, op) => {
   let r;
+  const ac = op ? new AbortController() : null;
+  const tm = ac && setTimeout(() => ac.abort(), 20000);
   try {
-    const res = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ fn, args: [PIN, ...a] }) });
+    const res = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ fn, op, args: [PIN, ...a] }), signal: ac ? ac.signal : undefined });
     r = await res.json();
-  } catch (e) { throw new Error('Sin conexión con la hoja. Reintenta.'); }
+  } catch (e) { const x = new Error('Sin conexión con la hoja. Reintenta.'); x.net = true; throw x; }
+  finally { if (tm) clearTimeout(tm); }
   if (!r.ok) {
     const msg = String(r.error || 'Error');
     if (/CODIGO/.test(msg)) { if (!/demasiados/.test(msg)) { PIN = ''; lsSet('pin', ''); } showGate(msg.replace(/^.*CODIGO:\s*/, '')); }
@@ -82,6 +87,7 @@ const run = async (fn, ...a) => {
   }
   return r.data;
 };
+const run = (fn, ...a) => call(fn, a);
 const $ = s => document.querySelector(s);
 const num = v => { const t = String(v ?? '').trim().replace(',', '.'); return t === '' ? '' : Number(t); };
 const lsGet = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
@@ -93,7 +99,66 @@ const fdate = d => d ? d.split('-').reverse().join('/') : '';
 
 function toast(t, ms = 3000) { const m = $('#msg'); m.textContent = t; m.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => m.style.display = 'none', ms); }
 function setNav(v) { document.querySelectorAll('.nav').forEach(b => b.classList.toggle('on', b.dataset.v === v)); }
-async function reload() { data = await run('getData'); lsSet('cache', JSON.stringify(data)); }
+async function reload() { await flushQ(); data = await run('getData'); lsSet('cache', JSON.stringify(data)); }
+
+/* ---------- COLA SIN CONEXIÓN: ventas y compras se guardan en el móvil y se envían solas ---------- */
+const qGet = k => { try { return JSON.parse(lsGet(k || 'queue') || '[]'); } catch (e) { return []; } };
+const qSet = (q, k) => { lsSet(k || 'queue', JSON.stringify(q)); qDraw(); };
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+let flushing = null;
+function qDraw() {
+  const b = $('#qbar'); if (!b) return;
+  const n = qGet().length, f = qGet('qfail').length;
+  if (!n && !f) { b.style.display = 'none'; return; }
+  b.style.display = 'block'; b.className = f ? 'bad' : '';
+  b.textContent = f ? '⚠ ' + f + ' operación(es) rechazada(s) por la hoja — toca para ver' : '⏳ ' + n + ' pendiente(s) de enviar — toca para reintentar';
+}
+function flushQ() {
+  if (flushing) return flushing;
+  flushing = (async () => {
+    await null;   // deja que `flushing` se asigne antes de que el finally lo limpie
+    let sent = 0;
+    try {
+      for (let q = qGet(); q.length; q = qGet()) {
+        const it = q[0];
+        try {
+          const r = await call(it.fn, it.a, it.op);
+          const d = r && r.items ? r : (r && r.data);
+          if (d && d.items) apply(d);
+          sent++;
+        } catch (e) {
+          if (e.net) break;
+          qSet(qGet('qfail').concat({ label: it.label, err: e.message }), 'qfail');
+        }
+        qSet(qGet().slice(1));
+      }
+    } finally { flushing = null; qDraw(); }
+    if (sent && !qGet().length) toast('Pendientes enviados a la hoja ✔', 4000);
+  })();
+  return flushing;
+}
+/* Ejecuta una operación de escritura; si no hay red la deja en cola y devuelve {queued:true}. */
+async function runW(fn, label, ...a) {
+  const op = uid();
+  if (qGet().length) await flushQ();
+  if (!qGet().length) {
+    try { return await call(fn, a, op); } catch (e) { if (!e.net) throw e; }
+  }
+  qSet(qGet().concat({ op, fn, a, label, t: Date.now() }));
+  return { queued: true };
+}
+function localSell(rows) {
+  rows.forEach(r => { const o = data.items.find(x => x.id === r.id); if (o) o.stock = Math.max(0, o.stock - r.cantidad); });
+  lsSet('cache', JSON.stringify(data));
+}
+window.addEventListener('online', flushQ);
+setInterval(() => { if (qGet().length) flushQ(); }, 15000);
+document.addEventListener('click', e => {
+  if (!e.target.closest('#qbar')) return;
+  const f = qGet('qfail');
+  if (f.length) { alert('La hoja rechazó:\n\n' + f.map(x => '• ' + x.label + ': ' + x.err).join('\n') + '\n\nRevisa el stock y repítelas a mano si hace falta.'); qSet([], 'qfail'); }
+  else flushQ();
+});
 
 function showGate(msg) {
   $('#view').innerHTML = `<div class="panel" style="max-width:360px;margin:40px auto"><h3 style="margin-top:0">Stock TCG</h3><label>Código de acceso<input id="pin" type="password" inputmode="numeric" autocomplete="off"></label><p class="bad" id="gmsg">${esc(msg || '')}</p><button class="p big" id="pgo" style="width:100%">Entrar</button></div>`;
@@ -355,7 +420,12 @@ function viewCard(id) {
       if (p === '' || isNaN(p)) return toast('Pon un precio válido');
       $('#sok').disabled = true;
       lsSet('canal', $('#sc').value);
-      try { apply(await run('sell', o.id, q, p, $('#sc').value, $('#sd').value)); toast('Venta registrada ✔'); viewCard(o.id); }
+      try {
+        const r = await runW('sell', 'Venta ' + o.nombre + ' x' + q + ' a ' + p + '€', o.id, q, p, $('#sc').value, $('#sd').value);
+        if (r.queued) { localSell([{ id: o.id, cantidad: q }]); toast('Venta guardada SIN CONEXIÓN ⏳ — se enviará sola', 5000); }
+        else { apply(r); toast('Venta registrada ✔'); }
+        viewCard(o.id);
+      }
       catch (e) { toast('Error: ' + e.message, 6000); $('#sok').disabled = false; }
     };
   }
@@ -414,7 +484,8 @@ function viewForm() {
     if (d.tipo === 'Slab') d.cantidad = 1;
     $('#save').disabled = true;
     try {
-      const r = await run('addItem', d);
+      const r = await runW('addItem', 'Alta ' + (d.nombre || '') + ' ' + (d.set || ''), d);
+      if (r.queued) { toast('Compra guardada SIN CONEXIÓN ⏳ — aparecerá al sincronizar', 5000); viewForm(); return; }
       apply(r.data); toast(r.merged ? 'Ya existía: copias sumadas' : 'Añadida ✔'); viewCard(r.id);
     } catch (e) { toast('Error: ' + e.message, 6000); $('#save').disabled = false; }
   };
@@ -573,9 +644,10 @@ function viewPack() {
     this.disabled = true;
     lsSet('canal', $('#pcn').value);
     try {
-      apply(await run('sellPack', al.rows, $('#pcn').value, $('#pcd').value));
-      pack = {}; deal = { mode: 'pct', v: 0 };
-      toast('Pack vendido ✔', 4000); viewPack();
+      const r = await runW('sellPack', 'Pack de ' + al.rows.length + ' líneas', al.rows, $('#pcn').value, $('#pcd').value);
+      if (r.queued) { localSell(al.rows); toast('Pack guardado SIN CONEXIÓN ⏳ — se enviará solo', 5000); }
+      else { apply(r); toast('Pack vendido ✔', 4000); }
+      pack = {}; deal = { mode: 'pct', v: 0 }; viewPack();
     } catch (e) { toast('Error: ' + e.message, 7000); this.disabled = false; recalc(); }
   };
   $('#pq').oninput = draw;
@@ -732,6 +804,8 @@ document.querySelectorAll('.nav').forEach(b => b.onclick = () => go(b.dataset.v)
 let full = Promise.resolve();   // carga completa en segundo plano
 function start() { if (INITIAL_ID) viewCard(INITIAL_ID); else viewList(); }
 async function go(v) { await full; ({ list: viewList, form: viewForm, sales: viewSales, pack: viewPack, sum: viewSum, labels: viewLabels })[v](); }
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+qDraw();
 (async () => {
   PIN = lsGet('pin') || '';
   if (!PIN) return showGate('');
