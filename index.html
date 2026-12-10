@@ -11,6 +11,11 @@
     :root { --bg:#14161a; --card:#1d2026; --tx:#e8eaed; --mute:#9aa1ab; --bd:#2d3239; --ac:#7aa2ff; --ok:#4cc27a; --bad:#ff7b72; }
   }
   * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust:100%; overflow-x:hidden; }
+  input, select, textarea { font-size:16px; min-width:0; max-width:100%; }   /* iOS: sin zoom al tocar un campo ni anchos mínimos */
+  input[type=date] { -webkit-appearance:none; appearance:none; min-height:38px; }
+  .item > *, .kv > *, .row > *, .panel { min-width:0; overflow-wrap:anywhere; }
+  img, svg, canvas { max-width:100%; }
   body { margin:0; font:15px/1.4 system-ui,sans-serif; background:var(--bg); color:var(--tx); }
   header { position:sticky; top:0; background:var(--card); border-bottom:1px solid var(--bd); padding:8px 12px; display:flex; gap:6px; flex-wrap:wrap; align-items:center; z-index:2; }
   header b { margin-right:auto; }
