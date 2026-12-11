@@ -810,7 +810,8 @@ function labelsPdf(list, rot) {
     let [pp, ps] = fit(f.p, v50PriceSz(f.p), true);
     const priceFits = sz => { doc.setFont('helvetica', 'bold'); doc.setFontSize(sz); return fh - PB - 0.3 - sz * PT_MM * 0.75 >= y + 0.3; };
     while (!priceFits(ps) && ps > 9) ps -= 1;
-    put(pp, fw - PL, fh - PB - 0.3, ps, true, true);
+    // separado ~0,8 mm de la línea de doblez (a la izquierda; en la versión girada, hacia arriba)
+    put(pp, fw - PL - (rot ? 0 : 0.8), fh - PB - 0.3 - (rot ? 0.8 : 0), ps, true, true);
     // doblez y QR detrás
     doc.setDrawColor(136, 136, 136); doc.setLineWidth(0.2); doc.setLineDashPattern([0.6, 0.6], 0);
     doc.line(25, 0, 25, 30); doc.setLineDashPattern([], 0);
