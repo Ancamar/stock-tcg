@@ -365,7 +365,7 @@ function viewCard(id) {
         ${slab ? '' : `<div style="flex:0 0 auto;text-align:center">${thumb(o, true)}<br><button id="fbtn" style="padding:2px 8px;margin-top:4px">📷 Foto</button><input id="foto" type="file" accept="image/*" capture="environment" hidden></div>`}
         <div class="qr" style="flex:1 1 160px">${qrSvg(o.id)}</div>
       </div>
-      <div class="row">${slab ? '' : `<a class="btn" href="${esc(cmUrl(o))}" target="_blank" rel="noopener">${o.cmid ? 'Ver en Cardmarket' : 'Buscar en Cardmarket'}</a>`}<button id="del" class="bad">Eliminar carta</button></div>
+      <div class="row">${slab ? '' : `<a class="btn" href="${esc(cmUrl(o))}" target="_blank" rel="noopener">${o.cmid ? 'Ver en Cardmarket' : 'Buscar en Cardmarket'}</a>`}<button id="lbl">🏷 Imprimir etiqueta</button><button id="del" class="bad">Eliminar carta</button></div>
     </div>
     ${o.stock > 0 ? `
     <div class="panel"><b>Vender</b>
@@ -411,6 +411,7 @@ function viewCard(id) {
     if (n === '' || isNaN(n)) return toast('PVP no válido');
     try { apply(await run('setPvp', o.id, n)); toast('PVP actualizado'); viewCard(o.id); } catch (e) { toast('Error: ' + e.message, 5000); }
   };
+  $('#lbl').onclick = () => shareLabels([o]);
   $('#del').onclick = async function () {
     if (hist.length) return toast('Tiene ventas registradas: deshazlas antes de eliminarla', 5000);
     if (this.dataset.arm !== '1') { this.dataset.arm = '1'; this.textContent = '¿Seguro? Pulsa otra vez'; return; }
@@ -701,24 +702,27 @@ function viewLabels() {
   const ck = () => [...document.querySelectorAll('.ck')];
   $('#all').onclick = () => ck().forEach(c => c.checked = true);
   $('#none').onclick = () => ck().forEach(c => c.checked = false);
-  $('#pdf').onclick = async () => {
+  $('#pdf').onclick = () => {
     const ids = ck().filter(c => c.checked).map(c => c.value);
     if (!ids.length) return toast('Selecciona alguna');
-    const c = labelCfg();
-    if (!c.v50) return toast('El PDF solo está para los tamaños 50 × 30 mm. Elige uno de ellos arriba.', 5000);
-    if (!window.jspdf) return toast('No se ha podido cargar el generador de PDF. Comprueba la conexión y recarga.', 5000);
-    let doc;
-    try { doc = labelsPdf(data.items.filter(o => ids.includes(o.id)), c.v50 === 2); }
-    catch (e) { return toast('Error al crear el PDF: ' + e.message, 7000); }
-    const blob = doc.output('blob');
-    const file = new File([blob], 'etiquetas.pdf', { type: 'application/pdf' });
-    if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      try { await navigator.share({ files: [file], title: 'Etiquetas' }); }
-      catch (e) { if (e.name !== 'AbortError') toast('No se pudo compartir: ' + e.message, 6000); }
-    } else {
-      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'etiquetas.pdf'; document.body.appendChild(a); a.click(); a.remove();
-    }
+    shareLabels(data.items.filter(o => ids.includes(o.id)));
   };
+}
+async function shareLabels(items) {
+  const c = labelCfg();
+  if (!c.v50) return toast('El PDF solo está para los tamaños 50 × 30 mm. Elige uno en la pestaña Etiquetas.', 5000);
+  if (!window.jspdf) return toast('No se ha podido cargar el generador de PDF. Comprueba la conexión y recarga.', 5000);
+  let doc;
+  try { doc = labelsPdf(items, c.v50 === 2); }
+  catch (e) { return toast('Error al crear el PDF: ' + e.message, 7000); }
+  const blob = doc.output('blob');
+  const file = new File([blob], 'etiquetas.pdf', { type: 'application/pdf' });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: 'Etiquetas' }); }
+    catch (e) { if (e.name !== 'AbortError') toast('No se pudo compartir: ' + e.message, 6000); }
+  } else {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'etiquetas.pdf'; document.body.appendChild(a); a.click(); a.remove();
+  }
 }
 
 const SET_LANG = { EN: 'EN', ES: 'EN', JP: 'JP', KR: 'KR', CH: 'CH' };
