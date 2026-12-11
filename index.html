@@ -779,21 +779,37 @@ function labelsPdf(list, rot) {
       return [str, s];
     };
     doc.setTextColor(0, 0, 0);
-    // expansión (negrita, hasta 3 líneas)
-    const esz = v50ExpSz(f.exp, rot);
-    doc.setFont('helvetica', 'bold'); doc.setFontSize(esz);
-    let lines = doc.splitTextToSize(san(f.exp), wmm);
-    if (lines.length > 3) { lines = lines.slice(0, 3); lines[2] = lines[2].replace(/.{0,2}$/, '…'); }
-    let y = PT; const lh = esz * PT_MM * 1.12;
-    lines.forEach((ln, i) => { put(ln, PL, y + esz * PT_MM * 0.82 + i * lh, esz, true); });
-    y += lines.length * lh + 0.7;
-    const [c, cs] = fit(f.cod, 8, false);
+    // bloque de texto: mayor tamaño (de max a min) con el que cabe en maxL líneas sin partir palabras
+    let y = PT;
+    const block = (str, bold, max, min, maxL) => {
+      str = san(str); if (!str) return;
+      doc.setFont('helvetica', bold ? 'bold' : 'normal');
+      let s = max, lines;
+      for (; s >= min; s -= 0.5) {
+        doc.setFontSize(s);
+        lines = doc.splitTextToSize(str, wmm);
+        if (lines.length <= maxL && Math.max(...str.split(/\s+/).map(w => doc.getTextWidth(w))) <= wmm) break;
+      }
+      if (s < min) {
+        s = min; doc.setFontSize(s); lines = doc.splitTextToSize(str, wmm);
+        if (lines.length > maxL) { lines = lines.slice(0, maxL); lines[maxL - 1] = lines[maxL - 1].replace(/.{0,2}$/, '…'); }
+      }
+      const lh = s * PT_MM * 1.12;
+      lines.forEach((ln, i) => put(ln, PL, y + s * PT_MM * 0.82 + i * lh, s, bold));
+      y += lines.length * lh + 0.6;
+    };
+    block(o.nombre, true, 9.5, 6.5, 2);          // nombre de la carta: negrita y grande
+    block(f.exp, false, 6.5, 5.5, 2);            // expansión: más pequeña, debajo
+    const [c, cs] = fit(f.cod, 7.5, false);
     put(c, PL, y + cs * PT_MM * 0.82, cs, false);
     y += cs * PT_MM * 1.15 + 0.3;
-    const [e, es] = fit(f.ae, 7, false);
+    const [e, es] = fit(f.ae, 6.5, false);
     put(e, PL, y + es * PT_MM * 0.82, es, false);
-    // precio abajo a la derecha
-    const [pp, ps] = fit(f.p, v50PriceSz(f.p), true);
+    y += es * PT_MM * 1.15;
+    // precio abajo a la derecha; si choca con el texto, se encoge
+    let [pp, ps] = fit(f.p, v50PriceSz(f.p), true);
+    const priceFits = sz => { doc.setFont('helvetica', 'bold'); doc.setFontSize(sz); return fh - PB - 0.3 - sz * PT_MM * 0.75 >= y + 0.3; };
+    while (!priceFits(ps) && ps > 9) ps -= 1;
     put(pp, fw - PL, fh - PB - 0.3, ps, true, true);
     // doblez y QR detrás
     doc.setDrawColor(136, 136, 136); doc.setLineWidth(0.2); doc.setLineDashPattern([0.6, 0.6], 0);
