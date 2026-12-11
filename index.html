@@ -798,8 +798,8 @@ function labelsPdf(list, rot) {
       lines.forEach((ln, i) => put(ln, PL, y + s * PT_MM * 0.82 + i * lh, s, bold));
       y += lines.length * lh + 0.6;
     };
-    block(o.nombre, true, 9.5, 6.5, 2);          // nombre de la carta: negrita y grande
-    block(f.exp, false, 6.5, 5.5, 2);            // expansión: más pequeña, debajo
+    block(o.nombre, true, 9.5, 7, 3);            // nombre de la carta: negrita y grande (siempre mayor que la expansión)
+    block(f.exp, false, 6, 5.5, 2);              // expansión: más pequeña, debajo
     const [c, cs] = fit(f.cod, 7.5, false);
     put(c, PL, y + cs * PT_MM * 0.82, cs, false);
     y += cs * PT_MM * 1.15 + 0.3;
